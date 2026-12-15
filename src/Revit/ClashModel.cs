@@ -8,6 +8,7 @@ namespace MEP_A_to_B {
   readonly List<RouteBox> boxes=new List<RouteBox>();
   public int UnloadedLinks {get;private set;}
   public IList<RouteBox> Expanded(double margin) {return boxes.Select(b=>b.Expanded(margin)).ToList();}
+  public IList<RouteBox> Expanded(double horizontalMargin,double verticalMargin) {return boxes.Select(b=>b.Expanded(horizontalMargin,verticalMargin)).ToList();}
   public static ClashModel Read(Document doc,ElementId source,ElementId target) {
    var model=new ClashModel();
    model.ReadDocument(doc,Transform.Identity,new HashSet<int>{source.IntegerValue,target==null?-1:target.IntegerValue},new HashSet<Document>(),"");
