@@ -263,22 +263,20 @@ namespace MEP_A_to_B {
     var h=new XYZ((b.X-a.X)/horizontal,(b.Y-a.Y)/horizontal,0);
     var interval=ClashInterval(a,b,h,obstacles);
     if(interval==null) return new List<XYZ>{a,b};
-    var relevant=obstacles.Where(o=>o.Hits(a,b)).ToList();
-    const double gap=0.01;
-    double firstDrop=Math.Ceiling(Math.Max(minRun,a.Z-relevant.Min(o=>o.Min.Z)+gap)/DropStep-Epsilon)*DropStep;
-    if(firstDrop>maxOffset+Epsilon) return null;
-    // Flow: probe 45-degree ramps downward in 100 mm increments. Keep lowering
-    // only while that route still clashes. At the first clear elevation, test
-    // a 90-degree elbow route at that exact elevation, then stop either way.
-    for(double drop=firstDrop;drop<=maxOffset+Epsilon;drop+=DropStep) {
-     double actual=Math.Min(drop,maxOffset);
+    // Search candidate absolute elevations from the current level downward.
+    // Anchor the 100 mm grid to project elevations, not to an estimated drop
+    // from the lowest bounding box. This prevents a low/unrelated box from
+    // skipping nearer levels that may already clear the route.
+    double candidateZ=Math.Floor((a.Z-Epsilon)/DropStep)*DropStep;
+    if(candidateZ>=a.Z-Epsilon) candidateZ-=DropStep;
+    // Keep checking every 100 mm elevation until the first feasible 45-degree
+    // route. Preserve that route instead of replacing it with a 90-degree drop.
+    for(double candidate=candidateZ; a.Z-candidate<=maxOffset+Epsilon; candidate-=DropStep) {
+     double actual=a.Z-candidate;
      var ramp=BuildDropRoute(a,b,h,interval.Item1,interval.Item2,actual,minRun,false,-1);
      if(ramp==null || obstacles.Any(o=>RouteHits(o,ramp))) {
-      if(actual>=maxOffset-Epsilon) break;
       continue;
      }
-     var vertical=BuildDropRoute(a,b,h,interval.Item1,interval.Item2,actual,minRun,true,-1);
-     if(vertical!=null && !obstacles.Any(o=>RouteHits(o,vertical))) return vertical;
      return ramp;
     }
     // No clearance within the configured elevation offset.
@@ -296,7 +294,7 @@ namespace MEP_A_to_B {
     return found?Tuple.Create(min,max):null;
    }
    static List<XYZ> BuildDropRoute(XYZ a,XYZ b,XYZ h,double start,double end,double drop,double minRun,bool rightAngle,double sign=-1) {
-    if(drop<minRun-Epsilon || end-start<minRun-Epsilon) return null;
+    if(drop<Epsilon || end-start<minRun-Epsilon) return null;
     double diagonalRun=rightAngle?0:drop;
     const double clearance=0.02;
     double first=rightAngle?start-clearance:start-diagonalRun,last=rightAngle?end+clearance:end+diagonalRun,length=a.DistanceTo(b);
