@@ -59,19 +59,48 @@ namespace MEP_A_to_B {
   }
   static double HorizontalEnvelope(Connector c) {return c.Shape==ConnectorProfileType.Round?c.Radius:Math.Sqrt(c.Width*c.Width+c.Height*c.Height)/2;}
   static double VerticalEnvelope(Connector c) {return c.Shape==ConnectorProfileType.Round?c.Radius:Math.Max(c.Width,c.Height)/2;}
+  static Reference PickTargetElement(UIDocument ui,Connector source) {
+   return ui.Selection.PickObject(ObjectType.Element,new TargetConnectorFilter(source.Owner.Id),
+    "Chọn element B có connector HVAC còn trống; nhấn ESC để chuyển sang vẽ qua các điểm/miệng gió");
+  }
+
+  static Connector PickTargetConnector(UIDocument ui,Connector source,Reference reference) {
+   var owner=ui.Document.GetElement(reference.ElementId);
+   if(owner==null || owner.Id==source.Owner.Id) throw new InvalidOperationException("Element B phải khác element A.");
+   var candidates=Ports(owner).Where(c=>c.Domain==Domain.DomainHvac && !c.IsConnected &&
+    (c.Shape==ConnectorProfileType.Round || c.Shape==ConnectorProfileType.Rectangular)).ToList();
+   if(candidates.Count==0) throw new InvalidOperationException("Element "+owner.Id+" không có connector HVAC End tròn/chữ nhật còn trống.");
+   if(candidates.Count>2) {
+    using(var picker=new ConnectorPickerForm(candidates)) {
+     if(picker.ShowDialog()!=System.Windows.Forms.DialogResult.OK) throw new System.OperationCanceledException("Đã hủy chọn connector đích.");
+     return picker.SelectedConnector;
+    }
+   }
+   XYZ picked=reference.GlobalPoint??source.Origin;
+   return candidates.OrderBy(c=>c.Origin.DistanceTo(picked)).First();
+  }
 
   public Result Execute(ExternalCommandData data,ref string message,ElementSet elements) {
    var ui=data.Application.ActiveUIDocument;if(ui==null) return Result.Cancelled;var doc=ui.Document;
    try {
     var a=Pick(ui,"Chọn gần đầu duct nguồn còn trống");
     int sourcePortId=a.Id;var sourceId=new ElementId(a.Owner.Id.IntegerValue);var sourceOrigin=new XYZ(a.Origin.X,a.Origin.Y,a.Origin.Z);
-    Connector b;var targets=PickTargets(ui,a.Origin,out b);
+    Connector b;List<XYZ> targets;
+    try {
+     var targetReference=PickTargetElement(ui,a);
+     b=PickTargetConnector(ui,a,targetReference);
+     targets=new List<XYZ>{b.Origin};
+    } catch(Autodesk.Revit.Exceptions.OperationCanceledException) {
+     // ESC at the element prompt switches to the existing point/air-terminal workflow.
+     targets=PickTargets(ui,a.Origin,out b);
+    }
      if(targets.Count==0) return Result.Cancelled;
     // Rolling back the temporary work plane invalidates old connector wrappers.
     a=Ports(doc.GetElement(sourceId)).FirstOrDefault(c=>c.Id==sourcePortId);
     if(a==null || a.IsConnected) throw new InvalidOperationException("Connector A không còn khả dụng.");
     using(var settings=new RouteOptions(new FilteredElementCollector(doc).OfClass(typeof(FlexDuctType)).Cast<FlexDuctType>(),b==null?a.Shape:b.Shape)) {
-     if(b!=null && settings.ShowDialog()!=System.Windows.Forms.DialogResult.OK) return Result.Cancelled;
+     bool terminalTarget=b!=null && b.Owner.Category!=null && b.Owner.Category.Id.IntegerValue==(int)BuiltInCategory.OST_DuctTerminal;
+     if(terminalTarget && settings.ShowDialog()!=System.Windows.Forms.DialogResult.OK) return Result.Cancelled;
      var flexTypeId=settings.FlexType==null?null:new ElementId(settings.FlexType.Id.IntegerValue);
      if(b!=null && (a.Owner.Id==b.Owner.Id || a.DuctSystemType!=b.DuctSystemType)) throw new InvalidOperationException("Hai đầu phải khác element và cùng loại hệ thống HVAC.");
      if(settings.UseFlex && (b==null || settings.FlexType==null || settings.FlexType.Shape!=b.Shape)) throw new InvalidOperationException("Thiếu Flex Duct Type cùng tiết diện với connector miệng gió.");
@@ -224,6 +253,15 @@ namespace MEP_A_to_B {
   }
   sealed class SourceFilter : ISelectionFilter {
    public bool AllowElement(Element e) {return e is Duct && Ports(e).Any(c=>c.Domain==Domain.DomainHvac && !c.IsConnected);}
+   public bool AllowReference(Reference r,XYZ p) {return false;}
+  }
+  sealed class TargetConnectorFilter : ISelectionFilter {
+   readonly ElementId sourceId;
+   public TargetConnectorFilter(ElementId source) {sourceId=source;}
+   public bool AllowElement(Element e) {
+    return e!=null && e.Id!=sourceId && Ports(e).Any(c=>c.Domain==Domain.DomainHvac && !c.IsConnected &&
+     (c.Shape==ConnectorProfileType.Round || c.Shape==ConnectorProfileType.Rectangular));
+   }
    public bool AllowReference(Reference r,XYZ p) {return false;}
   }
   sealed class TerminalFilter : ISelectionFilter {
